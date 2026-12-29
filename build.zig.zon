@@ -1,0 +1,8 @@
+.{
+    .name = .abitype,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0xcc29ab77ec4387ca,
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src", "vendor", "examples", "tests", "README.md", "CHANGELOG.md", "LICENSE" },
+}
