@@ -9,15 +9,32 @@ test "declarations preserve order and overloads" {
         "function balanceOf(address who, address token) external pure returns (uint256)",
         "event Moved(address indexed from, uint amount)",
         "error Failed(uint code)",
+        "constructor(address payable owner) payable",
+        "fallback() external",
+        "receive() external payable",
     });
     defer doc.deinit();
-    try t.expectEqual(4, doc.value.len);
+    try t.expectEqual(7, doc.value.len);
     try t.expectEqualStrings("uint256", doc.value[0].outputs.?[0].type);
     try t.expectEqualStrings("pure", doc.value[1].stateMutability.?);
     try t.expectEqual(2, doc.value[1].inputs.?.len);
     try t.expectEqual(true, doc.value[2].inputs.?[0].indexed.?);
     try t.expect(doc.value[2].inputs.?[1].indexed == null);
     try t.expect(doc.value[3].outputs == null);
+    const constructor = doc.value[4];
+    try t.expect(constructor.name == null and constructor.outputs == null);
+    try t.expectEqualStrings("payable", constructor.stateMutability.?);
+    try t.expectEqualStrings("address", constructor.inputs.?[0].type);
+    try t.expectEqualStrings("owner", constructor.inputs.?[0].name.?);
+    try t.expectEqualStrings("nonpayable", doc.value[5].stateMutability.?);
+    try t.expectEqualStrings("payable", doc.value[6].stateMutability.?);
+    for (doc.value[5..]) |special| {
+        try t.expect(special.inputs == null and special.outputs == null and special.name == null);
+    }
+    var simple = try api.parseAbiItem(a, "constructor()");
+    defer simple.deinit();
+    try t.expectEqualStrings("nonpayable", simple.value.stateMutability.?);
+    try t.expectEqual(0, simple.value.inputs.?.len);
 }
 
 test "inline tuples keep suffixes and component names" {
@@ -86,6 +103,8 @@ test "invalid syntax and modifiers do not become partial results" {
     try t.expectError(error.InvalidSignature, api.parseAbiItem(a, "event E(uint"));
     try t.expectError(error.InvalidModifier, api.parseAbiItem(a, "function f(uint indexed x)"));
     try t.expectError(error.InvalidModifier, api.parseAbiParameter(a, "address memory account"));
+    try t.expectError(error.InvalidModifier, api.parseAbiParameter(a, "address  payable account"));
+    try t.expectError(error.InvalidSignature, api.parseAbiItem(a, "constructor() nonpayable"));
     try t.expectError(error.InvalidType, api.parseAbiParameters(a, "uint, bytes33"));
     try t.expectError(error.ExpectedParameter, api.parseAbiParameter(a, "uint x,"));
     try t.expectError(error.ExpectedParameter, api.parseAbiParameter(a, "int, address"));
