@@ -1,4 +1,4 @@
-//! Parse human-readable Ethereum ABI declarations into structured data.
+//! Parse Ethereum ABI declarations and format structured ABI values.
 //! Each Parsed value owns its inputs, names, types and component lists.
 const std = @import("std");
 const syntax = @import("parser.zig");
@@ -18,14 +18,21 @@ pub const Parameter = struct {
     name: ?Text = null,
     indexed: ?bool = null,
     components: ?[]const Parameter = null,
+    /// Solc metadata. Human-readable declarations use the external type.
+    internalType: ?Text = null,
 };
 
 pub const Item = struct {
     name: ?Text = null,
     type: Text,
     stateMutability: ?Text = null,
+    /// Legacy solc output. If present, both must agree with stateMutability.
+    constant: ?bool = null,
+    payable: ?bool = null,
     inputs: ?[]const Parameter = null,
     outputs: ?[]const Parameter = null,
+    /// Anonymous events require the original structured ABI.
+    anonymous: ?bool = null,
 };
 
 /// A single allocation lifetime for a complete tree. Deinitialize exactly once.
@@ -82,6 +89,12 @@ pub fn parseAbiParameter(a: Allocator, source: Text) !Parsed(Parameter) {
     if (parsed.value.len != 1) return error.ExpectedParameter;
     return .{ .arena = parsed.arena, .value = parsed.value[0] };
 }
+
+const formatter = @import("formatter.zig");
+pub const formatAbi = formatter.formatAbi;
+pub const formatAbiItem = formatter.formatAbiItem;
+pub const formatAbiParameter = formatter.formatAbiParameter;
+pub const formatAbiParameters = formatter.formatAbiParameters;
 
 test {
     _ = @import("tests.zig");

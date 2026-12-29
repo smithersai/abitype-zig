@@ -32,7 +32,7 @@ fn digits(text: Text) bool {
     return text.len != 0;
 }
 
-fn elementary(token: Text) ?Text {
+pub fn elementary(token: Text) ?Text {
     if (matches(token, &.{ "address", "string", "bool", "bytes", "function" })) return token;
     if (eq(token, "uint")) return "uint256";
     if (eq(token, "int")) return "int256";

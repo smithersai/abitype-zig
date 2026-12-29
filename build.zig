@@ -31,6 +31,17 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(demo);
     b.step("example", "Parse an indexed event").dependOn(&b.addRunArtifact(demo).step);
 
+    const formatter = b.addExecutable(.{
+        .name = "abitype-format",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/format.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "abitype", .module = lib }},
+        }),
+    });
+    b.installArtifact(formatter);
+
     const runner = b.addExecutable(.{
         .name = "abitype-batch",
         .root_module = b.createModule(.{
@@ -42,5 +53,9 @@ pub fn build(b: *std.Build) void {
     });
     const compare = b.addSystemCommand(&.{ "node", "tests/parity.mjs" });
     compare.addArtifactArg(runner);
-    b.step("parity", "Compare two abitype versions").dependOn(&compare.step);
+    const compare_format = b.addSystemCommand(&.{ "node", "tests/format.mjs" });
+    compare_format.addArtifactArg(formatter);
+    const parity = b.step("parity", "Compare parsing and formatting with two abitype versions");
+    parity.dependOn(&compare.step);
+    parity.dependOn(&compare_format.step);
 }

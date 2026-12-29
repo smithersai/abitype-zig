@@ -178,3 +178,129 @@ fn exerciseAllocations(allocator: std.mem.Allocator) !void {
 test "allocation failures leave no owned memory behind" {
     try t.checkAllAllocationFailures(a, exerciseAllocations, .{});
 }
+
+test "format a full interface in order and recover the parsed value" {
+    const signatures = [_][]const u8{
+        "function read(address from) view returns (uint256)",
+        "function read(uint256 i) pure returns ((string label, bytes data)[] rows)",
+        "event Updated(address indexed sender, uint256 value)",
+        "error Denied(address account)",
+        "constructor(address owner) payable",
+        "fallback() external",
+        "receive() external payable",
+    };
+    var parsed = try api.parseAbi(a, &signatures);
+    defer parsed.deinit();
+    var output = try api.formatAbi(a, parsed.value);
+    defer output.deinit();
+    try t.expectEqual(signatures.len, output.value.len);
+    for (signatures, output.value) |expected, got| try t.expectEqualStrings(expected, got);
+    var reparsed = try api.parseAbi(a, output.value);
+    defer reparsed.deinit();
+    try t.expectEqualDeep(parsed.value, reparsed.value);
+}
+
+test "formatting owns names and retains indexed flags and tuple array suffixes" {
+    var name = [_]u8{ 'i', 'd' };
+    const fields = [_]api.Parameter{
+        .{ .type = "uint", .name = &name, .internalType = "User.Id" },
+        .{ .type = "address", .name = "" },
+    };
+    const param = api.Parameter{ .type = "tuple[][3]", .components = &fields, .indexed = true, .name = "rows" };
+    var one = try api.formatAbiParameter(a, param);
+    defer one.deinit();
+    var args = try api.formatAbiParameters(a, &fields);
+    defer args.deinit();
+    var item = try api.formatAbiItem(a, .{ .type = "event", .anonymous = false, .name = "Sent", .inputs = &.{param} });
+    defer item.deinit();
+    @memset(&name, 'x');
+    try t.expectEqualStrings("(uint id, address)[][3] indexed rows", one.value);
+    try t.expectEqualStrings("uint id, address", args.value);
+    try t.expectEqualStrings("event Sent((uint id, address)[][3] indexed rows)", item.value);
+}
+
+test "reject incomplete or lossy declarations without returning partial output" {
+    const good = api.Item{ .type = "fallback" };
+    const anonymous = api.Item{ .type = "event", .name = "Log", .inputs = &.{}, .anonymous = true };
+    try t.expectError(error.AnonymousEvent, api.formatAbi(a, &.{ good, anonymous }));
+    try t.expectError(error.InvalidItem, api.formatAbiItem(a, .{ .type = "unknown" }));
+    try t.expectError(error.InvalidItem, api.formatAbiItem(a, .{ .type = "error", .name = "X" }));
+    try t.expectError(error.InvalidIdentifier, api.formatAbiItem(a, .{ .type = "event", .name = "1event", .inputs = &.{} }));
+    try t.expectError(error.InvalidIdentifier, api.formatAbiParameter(a, .{ .type = "bool", .name = "x)" }));
+    try t.expectError(error.InvalidItem, api.formatAbiItem(a, .{ .type = "fallback", .inputs = &.{} }));
+    try t.expectError(error.InvalidItem, api.formatAbiItem(a, .{ .type = "constructor", .outputs = &.{} }));
+    try t.expectError(error.InvalidItem, api.formatAbiItem(a, .{ .type = "fallback", .name = "bad" }));
+    try t.expectError(error.InvalidItem, api.formatAbiItem(a, .{ .type = "fallback", .anonymous = false }));
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, .{ .type = "fallback", .stateMutability = "view" }));
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, .{ .type = "receive" }));
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, .{ .type = "fallback", .stateMutability = "unknown" }));
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, .{ .type = "event", .stateMutability = "pure" }));
+    try t.expectError(error.InvalidModifier, api.formatAbiParameter(a, .{ .type = "tuple", .components = &.{.{ .type = "bool", .indexed = true }} }));
+    for ([_][]const u8{ "tuple", "bad", "int7", "bytes[", "uint8[1]x", "address[0]", "string[n]" }) |kind| {
+        try t.expectError(error.InvalidType, api.formatAbiParameter(a, .{ .type = kind }));
+    }
+    try t.expectError(error.InvalidType, api.formatAbiParameter(a, .{ .type = "bool", .components = &.{} }));
+}
+
+test "formatting bounds recursion and input counts across the entire batch" {
+    var tree = api.Parameter{ .type = "tuple" };
+    tree.components = (&tree)[0..1];
+    try t.expectError(error.LimitExceeded, api.formatAbiParameter(a, tree));
+    const declarations = try a.alloc(api.Item, api.Limits.declarations + 1);
+    defer a.free(declarations);
+    try t.expectError(error.LimitExceeded, api.formatAbi(a, declarations));
+    const parameters = try a.alloc(api.Parameter, api.Limits.parameters);
+    defer a.free(parameters);
+    @memset(parameters, .{ .type = "bool" });
+    const item = api.Item{ .type = "function", .name = "f", .inputs = parameters, .outputs = &.{.{ .type = "bool" }} };
+    try t.expectError(error.LimitExceeded, api.formatAbiItem(a, item));
+}
+
+fn formatAllocations(alloc: std.mem.Allocator) !void {
+    const fields = [_]api.Parameter{.{ .type = "bytes32", .name = "digest" }};
+    var params = try api.formatAbiParameters(alloc, &fields);
+    defer params.deinit();
+    var full = try api.formatAbi(alloc, &.{
+        .{ .type = "error", .name = "X", .inputs = &fields },
+        .{ .type = "constructor", .inputs = &fields },
+    });
+    defer full.deinit();
+    try t.expectEqualStrings("constructor(bytes32 digest)", full.value[1]);
+}
+
+test "all formatter allocations are released on failure" {
+    try t.checkAllAllocationFailures(a, formatAllocations, .{});
+}
+
+test "formatter limits aggregate output across declarations" {
+    const large = try a.alloc(u8, api.Limits.expansion_bytes / 8);
+    defer a.free(large);
+    @memset(large, 'x');
+    const decl = api.Item{ .type = "event", .name = large, .inputs = &.{} };
+    var declarations: [8]api.Item = undefined;
+    @memset(&declarations, decl);
+    try t.expectError(error.LimitExceeded, api.formatAbi(a, &declarations));
+}
+
+test "legacy solc flags require explicit consistent mutability" {
+    var item = api.Item{
+        .type = "function",
+        .name = "count",
+        .inputs = &.{},
+        .constant = true,
+        .payable = false,
+    };
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, item));
+    item.stateMutability = "view";
+    var text = try api.formatAbiItem(a, item);
+    defer text.deinit();
+    try t.expectEqualStrings("function count() view", text.value);
+    item.constant = false;
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, item));
+    item.constant = null;
+    item.stateMutability = "payable";
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, item));
+    item.type = "event";
+    item.stateMutability = null;
+    try t.expectError(error.InvalidModifier, api.formatAbiItem(a, item));
+}
